@@ -4,11 +4,13 @@ const initialConsultation = [{ role: 'assistant', content: 'Hi, I’m here to he
 const initialAppointment = [{ role: 'assistant', content: 'I can help you schedule a visit. Tell me what you would like to be seen for, then choose an available time in the booking calendar.' }];
 const calcomBookingUrl = import.meta.env.VITE_CALCOM_BOOKING_URL || '';
 const smallestAgentId = import.meta.env.VITE_SMALLEST_AGENT_ID || '6b084ec5d63c1e5147ab4d09';
+const sessionId = sessionStorage.getItem('sid') ?? crypto.randomUUID();
+sessionStorage.setItem('sid', sessionId);
 
 async function postApi(payload) {
   const response = await fetch('/api', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Session-Id': sessionId },
     body: JSON.stringify(payload),
   });
   const data = await response.json().catch(() => ({}));
