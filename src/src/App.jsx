@@ -64,24 +64,69 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [listening, setListening] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const recognitionRef = useRef(null);
+  const voiceEnabledRef = useRef(false);
+  const restartTimerRef = useRef(null);
   const lastMessageRef = useRef(null);
 
+  useEffect(() => () => {
+    voiceEnabledRef.current = false;
+    window.clearTimeout(restartTimerRef.current);
+    recognitionRef.current?.abort();
+  }, []);
+
+  function stopVoiceInput() {
+    voiceEnabledRef.current = false;
+    setVoiceEnabled(false);
+    window.clearTimeout(restartTimerRef.current);
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    recognition?.abort();
+  }
+
   function dictate() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setError('Voice input is not supported in this browser. You can type your message instead.');
+    if (voiceEnabledRef.current) {
+      stopVoiceInput();
       return;
     }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setError('Voice input is not supported in this browser. Try Chrome or type your message instead.');
+      return;
+    }
+
     const recognition = new SpeechRecognition();
     recognition.lang = navigator.language || 'en-US';
     recognition.interimResults = false;
-    recognition.onstart = () => setListening(true);
-    recognition.onend = () => setListening(false);
-    recognition.onerror = () => {
-      setListening(false);
-      setError('Voice input could not be captured. Please try again or type your message.');
+    recognition.onstart = () => setError('');
+    recognition.onend = () => {
+      if (!voiceEnabledRef.current) {
+        recognitionRef.current = null;
+        return;
+      }
+      restartTimerRef.current = window.setTimeout(() => {
+        if (!voiceEnabledRef.current || recognitionRef.current !== recognition) return;
+        try {
+          recognition.start();
+        } catch {
+          stopVoiceInput();
+          setError('Voice input could not restart. Check your microphone and try again.');
+        }
+      }, 250);
+    };
+    recognition.onerror = (event) => {
+      if (event.error === 'aborted' && !voiceEnabledRef.current) return;
+      const messages = {
+        'not-allowed': 'Allow microphone access for this site in your browser settings, then try again.',
+        'service-not-allowed': 'The browser speech service is unavailable. Try Chrome or type your message instead.',
+        'audio-capture': 'No microphone was found. Connect a microphone and check your system input settings.',
+        network: 'Browser speech recognition could not connect. Check your internet connection and try again.',
+        'no-speech': 'No speech was detected. Check your microphone and try again.',
+      };
+      stopVoiceInput();
+      setError(messages[event.error] || 'Voice input failed. Check microphone permissions or type your message instead.');
     };
     recognition.onresult = (event) => {
       const transcript = event.results[0][0].transcript;
@@ -89,7 +134,16 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
       setError('');
     };
     recognitionRef.current = recognition;
-    recognition.start();
+    voiceEnabledRef.current = true;
+    setVoiceEnabled(true);
+    try {
+      recognition.start();
+    } catch (error) {
+      stopVoiceInput();
+      setError(error.name === 'NotAllowedError'
+        ? 'Allow microphone access for this site in your browser settings, then try again.'
+        : 'Voice input could not start. Check your microphone and try again.');
+    }
   }
 
   async function submit(event) {
@@ -135,10 +189,10 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
       <form className="chat-composer" onSubmit={submit}>
         <label className="sr-only" htmlFor={`${mode}-input`}>Your message</label>
         <input id={`${mode}-input`} value={text} onChange={(event) => setText(event.target.value)} placeholder="Type your message..." maxLength={6000} disabled={busy} />
-        <button type="button" className={`icon-button mic-button ${listening ? 'recording' : ''}`} onClick={dictate} aria-label={listening ? 'Listening' : 'Dictate message'} title="Dictate message"><Icon name="mic" size={19} /></button>
+        <button type="button" className={`icon-button mic-button ${voiceEnabled ? 'recording' : ''}`} onClick={dictate} aria-label={voiceEnabled ? 'Turn voice input off' : 'Turn voice input on'} title={voiceEnabled ? 'Turn voice input off' : 'Turn voice input on'} aria-pressed={voiceEnabled}><Icon name="mic" size={19} /></button>
         <button className="send-button" type="submit" disabled={!text.trim() || busy} aria-label="Send message"><Icon name="send" size={18} /></button>
       </form>
-      <div className="voice-hint"><Icon name="mic" size={14} /> Use your voice or type — your choice</div>
+      <div className="voice-hint" role="status"><Icon name="mic" size={14} /> {voiceEnabled ? 'Voice input is on — speak, then click the microphone to turn it off.' : 'Voice input is off — click the microphone to turn it on.'}</div>
     </section>
   );
 }
@@ -215,7 +269,6 @@ function App() {
       </aside>
 
       <main className="main-area">
-        <header className="topbar"><button className="back-link" onClick={() => setActive('consultation')}><Icon name="arrowLeft" size={17} /> Your care</button><div className="secure-label"><Icon name="shield" size={15} /> A supportive space</div></header>
         <div className="content-wrap">
           <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR HEALTH, YOUR WAY</div><h1>{active === 'consultation' ? <>A little care goes<br /><em>a long way.</em></> : active === 'appointment' ? <>Let’s find a time<br /><em>for your care.</em></> : <>Your voice helps us<br /><em>care better.</em></>}</h1><p className="welcome-copy">{active === 'consultation' ? 'Not sure what you need? Start with a conversation. We’re here to help you feel heard.' : active === 'appointment' ? 'Chat through your needs, then choose an available time in the booking calendar.' : 'Tell us about your experience. We’re listening, and your feedback helps us improve.'}</p></div><div className="welcome-art" aria-hidden="true"><div className="art-circle circle-back" /><div className="art-circle circle-front"><Icon name="heart" size={43} /></div><div className="art-spark">✳</div><div className="art-dot" /></div></div>
 
