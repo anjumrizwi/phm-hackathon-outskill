@@ -85,6 +85,47 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
     recognition?.abort();
   }
 
+  function startVoiceRecognition() {
+    if (!voiceEnabledRef.current) return;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = navigator.language || 'en-US';
+    recognition.interimResults = false;
+    recognition.onstart = () => setError('');
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      if (!voiceEnabledRef.current) return;
+      restartTimerRef.current = window.setTimeout(startVoiceRecognition, 250);
+    };
+    recognition.onerror = (event) => {
+      if (event.error === 'no-speech' || (event.error === 'aborted' && !voiceEnabledRef.current)) return;
+      const messages = {
+        'not-allowed': 'Allow microphone access for this site in your browser settings, then try again.',
+        'service-not-allowed': 'The browser speech service is unavailable. Try Chrome or type your message instead.',
+        'audio-capture': 'No microphone was found. Connect a microphone and check your system input settings.',
+        network: 'Browser speech recognition could not connect. Check your internet connection and try again.',
+      };
+      stopVoiceInput();
+      setError(messages[event.error] || 'Voice input failed. Check microphone permissions or type your message instead.');
+    };
+    recognition.onresult = (event) => {
+      const transcript = event.results[event.results.length - 1][0].transcript;
+      setText((current) => current ? `${current} ${transcript}` : transcript);
+      setError('');
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch (error) {
+      stopVoiceInput();
+      setError(error.name === 'NotAllowedError'
+        ? 'Allow microphone access for this site in your browser settings, then try again.'
+        : 'Voice input could not start. Check your microphone and try again.');
+    }
+  }
+
   function dictate() {
     if (voiceEnabledRef.current) {
       stopVoiceInput();
@@ -97,53 +138,9 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = navigator.language || 'en-US';
-    recognition.interimResults = false;
-    recognition.onstart = () => setError('');
-    recognition.onend = () => {
-      if (!voiceEnabledRef.current) {
-        recognitionRef.current = null;
-        return;
-      }
-      restartTimerRef.current = window.setTimeout(() => {
-        if (!voiceEnabledRef.current || recognitionRef.current !== recognition) return;
-        try {
-          recognition.start();
-        } catch {
-          stopVoiceInput();
-          setError('Voice input could not restart. Check your microphone and try again.');
-        }
-      }, 250);
-    };
-    recognition.onerror = (event) => {
-      if (event.error === 'aborted' && !voiceEnabledRef.current) return;
-      const messages = {
-        'not-allowed': 'Allow microphone access for this site in your browser settings, then try again.',
-        'service-not-allowed': 'The browser speech service is unavailable. Try Chrome or type your message instead.',
-        'audio-capture': 'No microphone was found. Connect a microphone and check your system input settings.',
-        network: 'Browser speech recognition could not connect. Check your internet connection and try again.',
-        'no-speech': 'No speech was detected. Check your microphone and try again.',
-      };
-      stopVoiceInput();
-      setError(messages[event.error] || 'Voice input failed. Check microphone permissions or type your message instead.');
-    };
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      setText((current) => current ? `${current} ${transcript}` : transcript);
-      setError('');
-    };
-    recognitionRef.current = recognition;
     voiceEnabledRef.current = true;
     setVoiceEnabled(true);
-    try {
-      recognition.start();
-    } catch (error) {
-      stopVoiceInput();
-      setError(error.name === 'NotAllowedError'
-        ? 'Allow microphone access for this site in your browser settings, then try again.'
-        : 'Voice input could not start. Check your microphone and try again.');
-    }
+    startVoiceRecognition();
   }
 
   async function submit(event) {
