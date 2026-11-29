@@ -247,7 +247,6 @@ function App() {
   const navItems = [
     { id: 'consultation', label: 'AI Consultation', icon: 'heart' },
     { id: 'appointment', label: 'Appointments', icon: 'calendar' },
-    { id: 'feedback', label: 'Share feedback', icon: 'message' },
   ];
 
   return (
