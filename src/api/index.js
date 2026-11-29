@@ -36,14 +36,16 @@ function hasRedFlag(text) {
 }
 
 function getAssistantText(payload) {
-  return payload?.choices?.[0]?.message?.content
-    ?? payload?.choices?.[0]?.text
-    ?? payload?.message?.content
-    ?? payload?.message
-    ?? payload?.output_text
-    ?? payload?.output
-    ?? payload?.text
-    ?? payload?.content
+  const response = Array.isArray(payload) ? payload[0] : payload;
+  return response?.choices?.[0]?.message?.content
+    ?? response?.choices?.[0]?.text
+    ?? response?.message?.content
+    ?? response?.message
+    ?? response?.output_text
+    ?? response?.output
+    ?? response?.reply
+    ?? response?.text
+    ?? response?.content
     ?? null;
 }
 
@@ -91,10 +93,6 @@ async function forwardWebhook(url, payload) {
     signal: AbortSignal.timeout(15000),
   });
 
-  if (!response.ok) {
-    throw new Error(`Webhook returned HTTP ${response.status}.`);
-  }
-
   const responseText = await response.text();
   let result = null;
   if (responseText) {
@@ -104,6 +102,18 @@ async function forwardWebhook(url, payload) {
       result = { message: responseText.slice(0, 500) };
     }
   }
+
+  if (!response.ok) {
+    const providerErrors = Array.isArray(result?.errors)
+      ? result.errors.filter((message) => typeof message === 'string')
+      : [];
+    const detail = providerErrors.join('; ')
+      || [result?.message, result?.error, result?.description, result?.hint]
+        .find((message) => typeof message === 'string' && message.trim())
+      || null;
+    throw new Error(`Webhook returned HTTP ${response.status}${detail ? `: ${detail.trim().slice(0, 300)}` : '.'}`);
+  }
+
   return result;
 }
 
@@ -205,6 +215,22 @@ export default async function handler(req, res) {
 
       if (action === 'consultation' && hasRedFlag(userText)) {
         return send(res, 200, { reply: EMERGENCY_MESSAGE, redFlag: true });
+      }
+
+      if (action === 'consultation' && process.env.N8N_CHAT_WEBHOOK_URL) {
+        const chatInput = [...safeMessages].reverse().find((message) => message.role === 'user')?.content;
+        const result = await forwardWebhook(process.env.N8N_CHAT_WEBHOOK_URL, {
+          action: 'sendMessage',
+          message: chatInput,
+          chatInput,
+          messages: safeMessages,
+          source: 'personal-health-manager',
+        });
+        const reply = getAssistantText(result);
+        if (typeof reply !== 'string' || !reply.trim()) {
+          throw new Error('Chat webhook returned an unsupported response format. Return a JSON `output` or `reply` string.');
+        }
+        return send(res, 200, { reply: reply.trim(), redFlag: false });
       }
 
       const prompt = action === 'consultation' ? CONSULTATION_SYSTEM_PROMPT : APPOINTMENT_SYSTEM_PROMPT;
