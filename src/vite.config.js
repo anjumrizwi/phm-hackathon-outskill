@@ -66,6 +66,11 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+    define: {
+      'import.meta.env.VITE_SMALLEST_AGENT_ID': JSON.stringify(
+        env.SMALLEST_AGENT_ID || process.env.SMALLEST_AGENT_ID || '6b084ec5d63c1e5147ab4d09',
+      ),
+    },
     plugins: [react(), localApi()],
   };
 });

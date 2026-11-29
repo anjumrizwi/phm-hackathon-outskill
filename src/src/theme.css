@@ -1,0 +1,17 @@
+:root {
+  color-scheme: only light;
+}
+
+html,
+body,
+#root,
+.app-shell,
+.main-area {
+  background-color: #f7f8f6;
+}
+
+body,
+.app-shell,
+.main-area {
+  color: #25332d;
+}

@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const initialConsultation = [{ role: 'assistant', content: 'Hi, I’m here to help you think through what you’re experiencing. What symptoms are bothering you, and when did they begin?' }];
-const initialAppointment = [{ role: 'assistant', content: 'I can help you request an appointment. First, what name should I use, and what would you like to be seen for?' }];
+const initialAppointment = [{ role: 'assistant', content: 'I can help you schedule a visit. Tell me what you would like to be seen for, then choose an available time in the booking calendar.' }];
+const calcomBookingUrl = import.meta.env.VITE_CALCOM_BOOKING_URL || '';
+const smallestAgentId = import.meta.env.VITE_SMALLEST_AGENT_ID || '6b084ec5d63c1e5147ab4d09';
 
 async function postApi(payload) {
   const response = await fetch('/api', {
@@ -31,6 +33,31 @@ function Icon({ name, size = 20 }) {
     arrowLeft: <><path d="M19 12H5m7 7-7-7 7-7" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function AtomsWidget() {
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    if (window.customElements?.get('atoms-widget')) return;
+
+    const existingScript = document.querySelector('script[data-atoms-widget]');
+    if (existingScript) return;
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/atoms-widget-core@latest/dist/embed/widget.umd.js';
+    script.async = true;
+    script.dataset.atomsWidget = 'true';
+    script.onload = () => {
+      if (!window.customElements?.get('atoms-widget')) {
+        setLoadError('The Smallest.ai widget did not initialize. Check its assistant setup and try reloading.');
+      }
+    };
+    script.onerror = () => setLoadError('The Smallest.ai widget could not load. Check your internet connection and reload.');
+    document.body.appendChild(script);
+  }, []);
+
+  return <><atoms-widget assistant-id={smallestAgentId}></atoms-widget>{loadError && <p className="atoms-widget-error" role="alert">{loadError}</p>}</>;
 }
 
 function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) {
@@ -125,6 +152,8 @@ function App() {
   const [feedbackState, setFeedbackState] = useState({ busy: false, error: '', result: null });
   const [booking, setBooking] = useState({ name: '', reason: '', preferredDate: '', preferredTime: '' });
   const [bookingState, setBookingState] = useState({ busy: false, error: '', success: false });
+  const [callback, setCallback] = useState({ phone: '', consent: false });
+  const [callbackState, setCallbackState] = useState({ busy: false, error: '', success: false });
 
   async function submitFeedback(event) {
     event.preventDefault();
@@ -135,6 +164,18 @@ function App() {
       setFeedback((current) => ({ ...current, message: '' }));
     } catch (error) {
       setFeedbackState({ busy: false, error: error.message, result: null });
+    }
+  }
+
+  async function submitCallback(event) {
+    event.preventDefault();
+    setCallbackState({ busy: true, error: '', success: false });
+    try {
+      const result = await postApi({ action: 'callback-request', ...callback });
+      setCallbackState({ busy: false, error: '', success: Boolean(result.callStarted) });
+      setCallback({ phone: '', consent: false });
+    } catch (error) {
+      setCallbackState({ busy: false, error: error.message, success: false });
     }
   }
 
@@ -176,24 +217,24 @@ function App() {
       <main className="main-area">
         <header className="topbar"><button className="back-link" onClick={() => setActive('consultation')}><Icon name="arrowLeft" size={17} /> Your care</button><div className="secure-label"><Icon name="shield" size={15} /> A supportive space</div></header>
         <div className="content-wrap">
-          <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR HEALTH, YOUR WAY</div><h1>{active === 'consultation' ? <>A little care goes<br /><em>a long way.</em></> : active === 'appointment' ? <>Let’s find a time<br /><em>for your care.</em></> : <>Your voice helps us<br /><em>care better.</em></>}</h1><p className="welcome-copy">{active === 'consultation' ? 'Not sure what you need? Start with a conversation. We’re here to help you feel heard.' : active === 'appointment' ? 'Tell us what works for you and send a request to the care team.' : 'Tell us about your experience. We’re listening, and your feedback helps us improve.'}</p></div><div className="welcome-art" aria-hidden="true"><div className="art-circle circle-back" /><div className="art-circle circle-front"><Icon name="heart" size={43} /></div><div className="art-spark">✳</div><div className="art-dot" /></div></div>
+          <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR HEALTH, YOUR WAY</div><h1>{active === 'consultation' ? <>A little care goes<br /><em>a long way.</em></> : active === 'appointment' ? <>Let’s find a time<br /><em>for your care.</em></> : <>Your voice helps us<br /><em>care better.</em></>}</h1><p className="welcome-copy">{active === 'consultation' ? 'Not sure what you need? Start with a conversation. We’re here to help you feel heard.' : active === 'appointment' ? 'Chat through your needs, then choose an available time in the booking calendar.' : 'Tell us about your experience. We’re listening, and your feedback helps us improve.'}</p></div><div className="welcome-art" aria-hidden="true"><div className="art-circle circle-back" /><div className="art-circle circle-front"><Icon name="heart" size={43} /></div><div className="art-spark">✳</div><div className="art-dot" /></div></div>
 
           {emergency && <div className="emergency-banner" role="alert"><div className="emergency-icon"><Icon name="alert" size={21} /></div><div><strong>Get urgent medical help now</strong><p>Your symptoms may need immediate attention. Call your local emergency number or go to the nearest emergency department. Do not wait for an online response.</p></div><button onClick={() => setEmergency(false)} aria-label="Dismiss alert">×</button></div>}
 
           {active === 'consultation' && <>
             <div className="section-title"><span className="section-icon mint"><Icon name="chat" size={18} /></span><div><h2>Online consultation</h2><p>A calm place to talk through what’s on your mind.</p></div><span className="time-chip"><Icon name="clock" size={14} /> Usually 2–3 min</span></div>
             <div className="consultation-layout">
-              <ChatPanel title="Your health assistant" subtitle="Here to listen and help you take the next step" messages={consultationMessages} setMessages={setConsultationMessages} mode="consultation" onRedFlag={() => setEmergency(true)} />
-              <aside className="care-aside"><div className="aside-card reassuring"><div className="aside-icon"><Icon name="shield" size={19} /></div><h3>A gentle reminder</h3><p>This assistant shares general health information and is <strong>not a substitute for medical advice.</strong> A healthcare professional can give you care tailored to you.</p><div className="aside-rule" /><p className="aside-foot">If you think this is an emergency, call your local emergency number now.</p></div><div className="aside-card duration-card"><div className="duration-icon"><Icon name="clock" size={18} /></div><div><strong>Feeling unwell for a while?</strong><p>For symptoms lasting more than 3 days, getting worse, or worrying you, please see a doctor.</p></div></div><div className="privacy-note"><Icon name="shield" size={15} /> Your conversation is sent to the configured AI service.</div></aside>
+              <ChatPanel title="Text chat alternative" subtitle="A text conversation through the app’s consultation proxy" messages={consultationMessages} setMessages={setConsultationMessages} mode="consultation" onRedFlag={() => setEmergency(true)} />
+              <aside className="care-aside"><div className="aside-card reassuring"><div className="aside-icon"><Icon name="shield" size={19} /></div><h3>A gentle reminder</h3><p>This assistant shares general health information and is <strong>not a substitute for medical advice.</strong> A healthcare professional can give you care tailored to you.</p><div className="aside-rule" /><p className="aside-foot">If you think this is an emergency, call your local emergency number now.</p></div><div className="aside-card duration-card"><div className="duration-icon"><Icon name="clock" size={18} /></div><div><strong>Feeling unwell for a while?</strong><p>For symptoms lasting more than 3 days, getting worse, or worrying you, please see a doctor.</p></div></div><section className="callback-card" aria-labelledby="callback-title"><div className="callback-heading"><span className="section-icon lavender"><Icon name="mic" size={17} /></span><div><h3 id="callback-title">Prefer a voice call?</h3><p>Smallest.ai will call you as soon as you request it.</p></div></div>{callbackState.success ? <div className="callback-success" role="status"><Icon name="check" size={17} /><div><strong>Your call is being started</strong><p>Smallest.ai accepted the call request. Answer your phone; call connection may take a moment.</p><button className="text-button" type="button" onClick={() => setCallbackState({ busy: false, error: '', success: false })}>Request another call</button></div></div> : <form className="callback-form" onSubmit={submitCallback}><label htmlFor="callback-phone">Mobile number</label><input id="callback-phone" type="tel" autoComplete="tel" inputMode="tel" required maxLength={30} pattern="[+0-9(). -]{8,30}" title="Enter your phone number, including country code if possible" placeholder="e.g. +1 555 123 4567" value={callback.phone} onChange={(event) => setCallback({ ...callback, phone: event.target.value })} /><label className="callback-consent"><input type="checkbox" required checked={callback.consent} onChange={(event) => setCallback({ ...callback, consent: event.target.checked })} /><span>I agree that Smallest.ai will call this number now. My number will be sent to Smallest.ai to place the call.</span></label>{callbackState.error && <p className="inline-error" role="alert">{callbackState.error}</p>}<button className="primary-button callback-submit" type="submit" disabled={callbackState.busy}>{callbackState.busy ? 'Starting call…' : 'Call me now'}</button></form>}</section><div className="atoms-launcher"><div><strong>Talk with our assistant</strong><p>Chat or speak with the same Smallest.ai agent.</p></div><AtomsWidget /></div><div className="privacy-note"><Icon name="shield" size={15} /> Your conversation is sent to the configured AI service.</div></aside>
             </div>
           </>}
 
           {active === 'appointment' && <>
-            <div className="section-title"><span className="section-icon lavender"><Icon name="calendar" size={18} /></span><div><h2>Appointment scheduling</h2><p>Chat through your needs, then send a booking request.</p></div></div>
+            <div className="section-title"><span className="section-icon lavender"><Icon name="calendar" size={18} /></span><div><h2>Appointment scheduling</h2><p>Chat through your needs, then book an available time.</p></div></div>
             <div className="consultation-layout appointment-layout">
               <ChatPanel title="Appointment assistant" subtitle="Let’s find a time that works for you" messages={appointmentMessages} setMessages={setAppointmentMessages} mode="appointment-chat" />
-              <aside className="booking-card"><div className="booking-card-head"><span className="section-icon lavender"><Icon name="calendar" size={17} /></span><div><h3>Request an appointment</h3><p>Share a few details to get started.</p></div></div>
-                {bookingState.success ? <div className="success-card"><span><Icon name="check" size={20} /></span><strong>Request sent to the care team</strong><p>Your appointment request was received. The care team will follow up to confirm availability.</p><button className="text-button" onClick={() => setBookingState({ busy: false, error: '', success: false })}>Send another request</button></div> : <form className="stacked-form" onSubmit={submitBooking}>
+              <aside className="booking-card"><div className="booking-card-head"><span className="section-icon lavender"><Icon name="calendar" size={17} /></span><div><h3>Schedule an appointment</h3><p>Choose an available time for your visit.</p></div></div>
+                {calcomBookingUrl ? <div className="calcom-booking"><iframe title="Book an appointment with the medical office" src={calcomBookingUrl} loading="lazy" /><a className="text-button" href={calcomBookingUrl} target="_blank" rel="noreferrer">Open booking calendar in a new tab</a><p className="form-note">Availability is managed by the medical office through Cal.com.</p></div> : bookingState.success ? <div className="success-card"><span><Icon name="check" size={20} /></span><strong>Request sent to the care team</strong><p>Your appointment request was received. The care team will follow up to confirm availability.</p><button className="text-button" onClick={() => setBookingState({ busy: false, error: '', success: false })}>Send another request</button></div> : <form className="stacked-form" onSubmit={submitBooking}>
                   <label>Your name<input required maxLength={120} value={booking.name} onChange={(event) => setBooking({ ...booking, name: event.target.value })} placeholder="Full name" /></label>
                   <label>Reason for visit<input required maxLength={500} value={booking.reason} onChange={(event) => setBooking({ ...booking, reason: event.target.value })} placeholder="A brief reason" /></label>
                   <div className="form-two"><label>Preferred date<input type="date" required value={booking.preferredDate} onChange={(event) => setBooking({ ...booking, preferredDate: event.target.value })} /></label><label>Preferred time<input type="time" required value={booking.preferredTime} onChange={(event) => setBooking({ ...booking, preferredTime: event.target.value })} /></label></div>

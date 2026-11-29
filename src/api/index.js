@@ -16,7 +16,7 @@ const RED_FLAG_PATTERNS = [
 
 const CONSULTATION_SYSTEM_PROMPT = `You are a cautious health information assistant, not a doctor. Ask concise follow-up questions when important context is missing; summarize reported symptoms, their duration, and relevant context, then give general self-care guidance and clear signs that warrant professional care. Do not diagnose, promise outcomes, or replace a clinician. Mention an over-the-counter (OTC) option only for mild symptoms that have lasted no more than three days, in general terms; if symptoms have lasted more than three days, explicitly recommend seeing a doctor and do not suggest OTC medicine. If duration is unknown, ask and do not suggest OTC medicine until it is known. Advise following the product label and checking with a pharmacist/clinician for allergies, pregnancy, existing conditions, or other medicines. Never provide personalized dosing. If symptoms are severe, worsening, persistent beyond three days, or concerning, recommend seeing a doctor. If there are emergency warning signs, tell the person to seek emergency care now. Always include a concise reminder that this is not a substitute for medical advice.`;
 
-const APPOINTMENT_SYSTEM_PROMPT = `You are a friendly appointment scheduling assistant. Ask one question at a time and collect the patient's name, reason for visit, preferred date, and preferred time. Do not claim an appointment is booked. Once the details are collected, summarize them and ask the patient to submit the booking request using the secure form. Do not request sensitive medical details beyond a brief reason for visit.`;
+const APPOINTMENT_SYSTEM_PROMPT = `You are a friendly appointment scheduling assistant. Ask one question at a time what the patient would like to be seen for and any brief context needed to help them choose an appointment. Do not collect highly sensitive details and never claim an appointment is booked. Direct them to choose an available time in the Cal.com booking calendar shown on the page; the booking is only confirmed by Cal.com after the patient completes that flow.`;
 
 function send(res, status, body) {
   res.status(status).json(body);
@@ -107,6 +107,51 @@ async function forwardWebhook(url, payload) {
   return result;
 }
 
+async function startSmallestCallback(phoneNumber) {
+  const apiKey = process.env.SMALLEST_API_KEY;
+  const agentId = process.env.SMALLEST_AGENT_ID || '6b084ec5d63c1e5147ab4d09';
+  const fromNumber = process.env.SMALLEST_OUTBOUND_FROM_NUMBER;
+  if (!apiKey) {
+    throw new Error('Voice callback is not configured. Set SMALLEST_API_KEY.');
+  }
+
+  const response = await fetch('https://api.smallest.ai/atoms/v1/conversation/outbound', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      agentId,
+      phoneNumber,
+      ...(fromNumber ? { fromNumber } : {}),
+    }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) {
+    const responseText = await response.text();
+    let providerMessage = responseText;
+    if (responseText) {
+      try {
+        const errorPayload = JSON.parse(responseText);
+        const messages = Array.isArray(errorPayload?.errors)
+          ? errorPayload.errors.filter((message) => typeof message === 'string')
+          : [];
+        providerMessage = messages.join('; ')
+          || [errorPayload?.message, errorPayload?.error].find((message) => typeof message === 'string')
+          || responseText;
+      } catch {
+        providerMessage = responseText;
+      }
+    }
+    const detail = providerMessage.trim().slice(0, 300);
+    throw new Error(`Smallest.ai could not start the callback (HTTP ${response.status})${detail ? `: ${detail}` : '.'}`);
+  }
+
+  const payload = await response.json();
+  return payload?.data?.conversationId ?? payload?.conversationId ?? null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -129,6 +174,19 @@ export default async function handler(req, res) {
         source: 'personal-health-manager',
       });
       return send(res, 200, { ok: true, result });
+    }
+
+    if (action === 'callback-request') {
+      const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+      const normalizedPhone = phone.replace(/[\s().-]/g, '');
+      if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
+        return send(res, 400, { error: 'Enter a valid phone number in international format, including country code.' });
+      }
+      if (req.body.consent !== true) {
+        return send(res, 400, { error: 'Consent is required before requesting a callback.' });
+      }
+      const conversationId = await startSmallestCallback(normalizedPhone);
+      return send(res, 200, { ok: true, callStarted: true, conversationId });
     }
 
     if (action === 'consultation' || action === 'appointment-chat') {
@@ -155,6 +213,9 @@ export default async function handler(req, res) {
     }
 
     if (action === 'appointment-book') {
+      if (process.env.VITE_CALCOM_BOOKING_URL) {
+        return send(res, 400, { error: 'Appointments are booked directly through the configured Cal.com booking page.' });
+      }
       const name = typeof req.body.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
       const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
       const preferredDate = typeof req.body.preferredDate === 'string' ? req.body.preferredDate.trim().slice(0, 40) : '';
