@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import SmallestWidget from './SmallestWidget.jsx';
 
 const initialConsultation = [{ role: 'assistant', content: 'Hi, I’m here to help you think through what you’re experiencing. What symptoms are bothering you, and when did they begin?' }];
 const initialAppointment = [{ role: 'assistant', content: 'I can help you schedule a visit. Tell me what you would like to be seen for, then choose an available time in the booking calendar.' }];
@@ -31,6 +32,8 @@ function Icon({ name, size = 20 }) {
     alert: <><path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 4h.01" /></>,
     spark: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z" /><path d="m19 14 1.2 2.8L23 18l-2.8 1.2L19 22l-1.2-2.8L15 18l2.8-1.2L19 14Z" /></>,
     arrowLeft: <><path d="M19 12H5m7 7-7-7 7-7" /></>,
+    upload: <><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" /><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></>,
+    file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -86,6 +89,123 @@ function ChatPanel({ title, subtitle, messages, setMessages, mode, onRedFlag }) 
   );
 }
 
+const MAX_PDF_BYTES = 4 * 1024 * 1024;
+const PDF_LIMIT_LABEL = '4 MB';
+
+function DietAdvisor() {
+  const [file, setFile] = useState(null);
+  const [consent, setConsent] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const fileInputRef = useRef(null);
+
+  function validateFile(candidate) {
+    if (!candidate) return 'Choose a PDF to continue.';
+    if (candidate.type !== 'application/pdf') return 'Only PDF files are supported.';
+    if (candidate.size > MAX_PDF_BYTES) return `The PDF exceeds the ${PDF_LIMIT_LABEL} limit.`;
+    return '';
+  }
+
+  function selectFile(candidate) {
+    const validationError = validateFile(candidate);
+    setError(validationError);
+    setResult(null);
+    setFile(validationError ? null : candidate);
+  }
+
+  async function submitReport(candidate = file) {
+    if (!candidate) {
+      setError('Choose a PDF to continue.');
+      return;
+    }
+    if (!consent) {
+      setError('Consent is required before analysis.');
+      return;
+    }
+    const validationError = validateFile(candidate);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const formData = new FormData();
+      formData.append('report', candidate);
+      formData.append('consent', 'true');
+      const response = await fetch('/api/diet-advisor', {
+        method: 'POST',
+        headers: { 'X-Session-Id': sessionId },
+        body: formData,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'The report could not be analysed. Please retry.');
+      setResult(data);
+    } catch (requestError) {
+      setError(requestError.message || 'The report could not be analysed. Please retry.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="section-title"><span className="section-icon mint"><Icon name="file" size={18} /></span><div><h2>Report-Based Diet Advisor</h2><p>Upload a readable medical report for general dietary guidance.</p></div></div>
+      <div className="diet-layout">
+        <section className="diet-upload-card" aria-labelledby="diet-upload-heading">
+          <h3 id="diet-upload-heading">Upload a medical report</h3>
+          <p className="consent-notice"><Icon name="shield" size={16} /> The report is sent to Google Gemini for analysis and is not stored by Wellnest.</p>
+          <div
+            className={`drop-zone ${dragging ? 'dragging' : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-label="Choose a PDF medical report"
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); fileInputRef.current?.click(); } }}
+            onClick={() => fileInputRef.current?.click()}
+            onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragOver={(event) => event.preventDefault()}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files?.[0]); }}
+          >
+            <input ref={fileInputRef} className="sr-only" type="file" accept="application/pdf,.pdf" onChange={(event) => selectFile(event.target.files?.[0])} />
+            <span className="upload-icon"><Icon name="upload" size={23} /></span>
+            <strong>{file ? file.name : 'Drop your PDF here'}</strong>
+            <span>{file ? `${(file.size / 1024 / 1024).toFixed(2)} MB` : `or choose a PDF — maximum ${PDF_LIMIT_LABEL}`}</span>
+            <button type="button" className="secondary-button" onClick={(event) => { event.stopPropagation(); fileInputRef.current?.click(); }}>Choose PDF</button>
+          </div>
+          <label className="diet-consent"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I consent to sending this report to Google Gemini for analysis. I understand it will not be stored by Wellnest.</label>
+          {busy && <p className="diet-status" role="status" aria-live="polite">Analysing your report… Please keep this page open.</p>}
+          {error && <div className="diet-error" role="alert"><p>{error}</p>{file && <button type="button" className="text-button" onClick={() => submitReport(file)}>Retry analysis</button>}</div>}
+          <button type="button" className="primary-button diet-submit" disabled={busy || !file || !consent} onClick={() => submitReport()}>{busy ? 'Analysing…' : <>Analyse report <Icon name="arrow" size={16} /></>}</button>
+        </section>
+
+        {result && (
+          <section className="diet-result" aria-live="polite">
+            <div className="diet-result-head"><div><span className="eyebrow">DIET GUIDANCE</span><h3>{result.reportType}</h3></div><span className="time-chip">Report analysed</span></div>
+            <aside className="urgent-note"><Icon name="alert" size={18} /><p>{result.confidenceNotes}</p></aside>
+
+            <section className="diet-panel"><h3>Key findings</h3><div className="finding-grid">{result.keyFindings.map((finding, index) => <article className="finding-card" key={`${finding.name}-${index}`}><div><strong>{finding.name}</strong><span className={`finding-status ${finding.status}`}>{finding.status}</span></div><p><b>{finding.value}</b></p><small>Reference: {finding.referenceRange}</small></article>)}</div></section>
+
+            <div className="food-columns">
+              <section className="diet-panel include-panel"><h3><span>Good for you</span></h3>{result.foodsToInclude.map((item, index) => <article className="food-item" key={index}><strong>{item.food}</strong><p>{item.reason}</p><small>Related finding: {item.relatedFinding}</small></article>)}</section>
+              <section className="diet-panel limit-panel"><h3><span>Limit / Avoid</span></h3>{result.foodsToLimit.map((item, index) => <article className="food-item" key={index}><strong>{item.food}</strong><p>{item.reason}</p><small>Related finding: {item.relatedFinding}</small></article>)}</section>
+            </div>
+
+            <section className="diet-panel"><h3>Sample 1-day meal plan</h3><div className="meal-grid"><article><strong>Breakfast</strong><p>{result.sampleMealPlan.breakfast}</p></article><article><strong>Lunch</strong><p>{result.sampleMealPlan.lunch}</p></article><article><strong>Snack</strong><p>{result.sampleMealPlan.snack}</p></article><article><strong>Dinner</strong><p>{result.sampleMealPlan.dinner}</p></article></div></section>
+
+            <div className="tips-grid"><section className="diet-panel"><h3>Lifestyle tips</h3><ul>{result.lifestyleTips.map((tip, index) => <li key={index}>{tip}</li>)}</ul></section><section className="diet-panel"><h3>Questions to ask your doctor</h3><ul>{result.questionsForDoctor.map((question, index) => <li key={index}>{question}</li>)}</ul></section></div>
+            <div className="diet-disclaimer" role="note"><Icon name="shield" size={17} /><p>{result.disclaimer || 'General information only, not medical advice. Consult your doctor or a registered dietitian.'}</p></div>
+          </section>
+        )}
+      </div>
+    </>
+  );
+}
+
 function App() {
   const [active, setActive] = useState('consultation');
   const [consultationMessages, setConsultationMessages] = useState(initialConsultation);
@@ -95,6 +215,20 @@ function App() {
   const [feedbackState, setFeedbackState] = useState({ busy: false, error: '', result: null });
   const [booking, setBooking] = useState({ name: '', reason: '', preferredDate: '', preferredTime: '' });
   const [bookingState, setBookingState] = useState({ busy: false, error: '', success: false });
+  const [callbackPhone, setCallbackPhone] = useState('');
+  const [callbackConsent, setCallbackConsent] = useState(false);
+  const [callbackState, setCallbackState] = useState({ busy: false, error: '', success: false });
+  async function submitCallback(event) {
+    event.preventDefault();
+    setCallbackState({ busy: true, error: '', success: false });
+    try {
+      await postApi({ action: 'callback-request', phone: callbackPhone, consent: callbackConsent });
+      setCallbackState({ busy: false, error: '', success: true });
+    } catch (error) {
+      setCallbackState({ busy: false, error: error.message, success: false });
+    }
+  }
+
   async function submitFeedback(event) {
     event.preventDefault();
     setFeedbackState({ busy: true, error: '', result: null });
@@ -121,6 +255,7 @@ function App() {
   const navItems = [
     { id: 'consultation', label: 'AI Consultation', icon: 'heart' },
     { id: 'appointment', label: 'Appointments', icon: 'calendar' },
+    { id: 'diet', label: 'Diet Advisor', icon: 'file' },
   ];
 
   return (
@@ -143,17 +278,19 @@ function App() {
 
       <main className="main-area">
         <div className="content-wrap">
-          <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR HEALTH, YOUR WAY</div><h1>{active === 'consultation' ? <>A little care goes<br /><em>a long way.</em></> : active === 'appointment' ? <>Let’s find a time<br /><em>for your care.</em></> : <>Your voice helps us<br /><em>care better.</em></>}</h1><p className="welcome-copy">{active === 'consultation' ? 'Not sure what you need? Start with a conversation. We’re here to help you feel heard.' : active === 'appointment' ? 'Chat through your needs, then choose an available time in the booking calendar.' : 'Tell us about your experience. We’re listening, and your feedback helps us improve.'}</p></div><div className="welcome-art" aria-hidden="true"><div className="art-circle circle-back" /><div className="art-circle circle-front"><Icon name="heart" size={43} /></div><div className="art-spark">✳</div><div className="art-dot" /></div></div>
+          <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR HEALTH, YOUR WAY</div><h1>{active === 'consultation' ? <>A little care goes<br /><em>a long way.</em></> : active === 'appointment' ? <>Let’s find a time<br /><em>for your care.</em></> : active === 'diet' ? <>Understand your report,<br /><em>care for your plate.</em></> : <>Your voice helps us<br /><em>care better.</em></>}</h1><p className="welcome-copy">{active === 'consultation' ? 'Not sure what you need? Start with a conversation. We’re here to help you feel heard.' : active === 'appointment' ? 'Chat through your needs, then choose an available time in the booking calendar.' : active === 'diet' ? 'Turn key findings from a medical report into simple, linked dietary information.' : 'Tell us about your experience. We’re listening, and your feedback helps us improve.'}</p></div><div className="welcome-art" aria-hidden="true"><div className="art-circle circle-back" /><div className="art-circle circle-front"><Icon name="heart" size={43} /></div><div className="art-spark">✳</div><div className="art-dot" /></div></div>
 
           {emergency && <div className="emergency-banner" role="alert"><div className="emergency-icon"><Icon name="alert" size={21} /></div><div><strong>Get urgent medical help now</strong><p>Your symptoms may need immediate attention. Call your local emergency number or go to the nearest emergency department. Do not wait for an online response.</p></div><button onClick={() => setEmergency(false)} aria-label="Dismiss alert">×</button></div>}
 
           {active === 'consultation' && <>
             <div className="section-title"><span className="section-icon mint"><Icon name="chat" size={18} /></span><div><h2>Online consultation</h2><p>A calm place to talk through what’s on your mind.</p></div><span className="time-chip"><Icon name="clock" size={14} /> Usually 2–3 min</span></div>
             <div className="consultation-layout">
-              <ChatPanel title="Text chat alternative" subtitle="A text conversation through the app’s consultation proxy" messages={consultationMessages} setMessages={setConsultationMessages} mode="consultation" onRedFlag={() => setEmergency(true)} />
-              <aside className="care-aside"><div className="aside-card reassuring"><div className="aside-icon"><Icon name="shield" size={19} /></div><h3>A gentle reminder</h3><p>This assistant shares general health information and is <strong>not a substitute for medical advice.</strong> A healthcare professional can give you care tailored to you.</p><div className="aside-rule" /><p className="aside-foot">If you think this is an emergency, call your local emergency number now.</p></div><div className="aside-card duration-card"><div className="duration-icon"><Icon name="clock" size={18} /></div><div><strong>Feeling unwell for a while?</strong><p>For symptoms lasting more than 3 days, getting worse, or worrying you, please see a doctor.</p></div></div><div className="privacy-note"><Icon name="shield" size={15} /> Your conversation is sent to the configured AI service.</div></aside>
+              <ChatPanel title="Wellnest text chat" subtitle="Text chat through the app’s consultation proxy" messages={consultationMessages} setMessages={setConsultationMessages} mode="consultation" onRedFlag={() => setEmergency(true)} />
+              <aside className="care-aside"><SmallestWidget /><section className="callback-card" aria-labelledby="callback-heading"><div className="callback-heading"><span className="section-icon lavender"><Icon name="clock" size={17} /></span><div><h3 id="callback-heading">Request a phone callback</h3><p>We’ll ask the configured AI agent to call you.</p></div></div>{callbackState.success ? <div className="callback-success" role="status"><Icon name="check" size={18} /><div><strong>Callback requested</strong><p>The call request was accepted. The agent will try the number you provided.</p><button type="button" className="text-button" onClick={() => setCallbackState({ busy: false, error: '', success: false })}>Request another callback</button></div></div> : <form className="callback-form" onSubmit={submitCallback}><label htmlFor="callback-phone">Phone number</label><input id="callback-phone" type="tel" autoComplete="tel" required maxLength={32} value={callbackPhone} onChange={(event) => setCallbackPhone(event.target.value)} placeholder="+1 555 123 4567" aria-describedby="callback-consent-text" /><label className="callback-consent" id="callback-consent-text"><input type="checkbox" required checked={callbackConsent} onChange={(event) => setCallbackConsent(event.target.checked)} /><span>I agree to receive an automated AI phone call at this number.</span></label>{callbackState.error && <p className="inline-error" role="alert">{callbackState.error}</p>}<button type="submit" className="primary-button callback-submit" disabled={callbackState.busy || !callbackConsent}>{callbackState.busy ? 'Requesting…' : 'Request callback'}</button><p className="form-note">Submitting starts an outbound call; it does not book an appointment.</p></form>}</section><div className="aside-card reassuring"><div className="aside-icon"><Icon name="shield" size={19} /></div><h3>A gentle reminder</h3><p>This assistant shares general health information and is <strong>not a substitute for medical advice.</strong> A healthcare professional can give you care tailored to you.</p><div className="aside-rule" /><p className="aside-foot">If you think this is an emergency, call your local emergency number now.</p></div><div className="aside-card duration-card"><div className="duration-icon"><Icon name="clock" size={18} /></div><div><strong>Feeling unwell for a while?</strong><p>For symptoms lasting more than 3 days, getting worse, or worrying you, please see a doctor.</p></div></div><div className="privacy-note"><Icon name="shield" size={15} /> Your conversation is sent to the configured AI service.</div></aside>
             </div>
           </>}
+
+          {active === 'diet' && <DietAdvisor />}
 
           {active === 'appointment' && <>
             <div className="section-title"><span className="section-icon lavender"><Icon name="calendar" size={18} /></span><div><h2>Appointment scheduling</h2><p>Chat through your needs, then book an available time.</p></div></div>

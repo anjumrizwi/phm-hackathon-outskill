@@ -1,12 +1,27 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import apiHandler from './api/index.js';
+import dietAdvisorHandler from './api/diet-advisor.js';
 
 function localApi() {
   return {
     name: 'local-api',
     configureServer(server) {
       server.middlewares.use('/api', async (req, res, next) => {
+        if (req.url?.startsWith('/diet-advisor')) {
+          const apiResponse = {
+            status(code) { res.statusCode = code; return apiResponse; },
+            json(data) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); return apiResponse; },
+            setHeader(name, value) { res.setHeader(name, value); },
+          };
+          try {
+            await dietAdvisorHandler(req, apiResponse);
+          } catch (error) {
+            next(error);
+          }
+          return;
+        }
+
         if (req.method === 'POST') {
           try {
             const chunks = [];
